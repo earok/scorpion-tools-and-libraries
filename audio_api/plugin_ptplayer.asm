@@ -3,6 +3,11 @@
 _ScorpionAPI_ConstWorkAreaMemory equ 0
 _ScorpionAPI_ConstMaxVolume equ 64
 
+;Keep a local copy of the master volume for pause and resume
+masterVolume
+    dc.w 64
+    even
+
 storeAddressRegisters	macro
 	movem.l a4-a6,-(sp) ; Save registers for Blitz 2
 	lea     CUSTOM,a6 ;Store the custom register in A6
@@ -27,18 +32,22 @@ _ScorpionAPI_Uninstall
 
 _ScorpionAPI_Play
     storeAddressRegisters
-    moveq #$f,D0
-    bsr _mt_channelmask         ;Unmute music channels
+    
     lea _mt_Enable,A0
     move.b #-1,(A0)
+
+    lea masterVolume,A0
+    move.w (A0),D0
+
+    bsr _mt_mastervol
     restoreAddressRegisters
 
 _ScorpionAPI_Pause
     storeAddressRegisters
-    moveq #0,D0
     lea _mt_Enable,A0
+    moveq #0,D0
     move.b D0,(A0)
-    bsr _mt_channelmask         ;Mute held/looping music notes; SFX channels untouched    
+    bsr _mt_mastervol    
     restoreAddressRegisters
 
 _ScorpionAPI_Stop
@@ -64,7 +73,18 @@ _ScorpionAPI_SFX_Stop
 
 _ScorpionAPI_MasterVolume
     storeAddressRegisters
+
+    lea masterVolume,A0
+    move.w D0,(A0)
+
+    ;Skip setting the master volume if we're paused (but remember what it was)
+    lea _mt_Enable,A0
+    tst.b (A0)
+    beq skip_setting_master_volume
+
     bsr _mt_mastervol
+
+skip_setting_master_volume
     restoreAddressRegisters
 
 _ScorpionAPI_MusicChannels
