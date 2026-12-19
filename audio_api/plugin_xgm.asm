@@ -2,10 +2,7 @@
 ; implementation of XGM, thanks to Luiz Mendoza and Matheus Castellar.
 
     include "audio_api_header.asm"
-
-Z80_DRV_COMMAND equ $A00100
-Z80_DRV_PARAMS  equ $A00104
-
+    include "plugin_xgm_shared.asm"
 
 ; Work area offsets (relative to megadrive_workarea_pointer)
 xgm_SongPtr     equ 0   ; long: current XGM song data pointer
@@ -188,10 +185,16 @@ _ScorpionAPI_VBlank
     rts
 
 _ScorpionAPI_EnableDMAProtection
-    bra XGM_EnableProtection
+    Z80_Get_Bus
+    move.b #1,(Z80_DRV_PARAMS+$D)
+    Z80_Release_Bus
+    rts
 
 _ScorpionAPI_DisableDMAProtection
-    bra XGM_DisableProtection
+    Z80_Get_Bus
+    move.b #0,(Z80_DRV_PARAMS+$D)
+    Z80_Release_Bus
+    rts
 
 
 ; ============================================================
@@ -203,19 +206,7 @@ _ScorpionAPI_DisableDMAProtection
 ; d0 = Z80 driver size in bytes
 ; d1 = Null sample address (256-byte aligned)
 XGM_init
-    move.w  #$100,($A11100)
-    move.w  #$100,($A11200)
-
-@z80_wait1:
-    move.w  ($A11100),d2
-    btst    #8,d2
-    bne     @z80_wait1
-
-    MOVE.L  #$A00000,a1
-
-@loop:
-    MOVE.B  (a0)+,(a1)+
-    DBRA    d0,@loop
+    SGDK_Load_Driver
 
     move.l  #$A01C00,a0
 
@@ -226,77 +217,43 @@ XGM_init
     move.b  #$01,(a0)+
     move.b  #$00,(a0)
 
-    move.w  #$000,($A11200)
-    move.w  #$000,($A11100)
-
-    move.l  #$A00102,a0
-
-@test_ready:
-    move.w  #100,d0
-
-@wait:
-    DBRA    d0,@wait
-
-    move.w  #$100,($A11100)
-    move.w  #$100,($A11200)
-
-@z80_wait2:
-    move.w  ($A11100),d0
-    btst    #8,d0
-    bne     @z80_wait2
-
-    move.b (a0),d0
-    move.w  #$000,($A11100)
-
-    btst   #7,d0
-    beq    @test_ready
+    SGDK_Start_Driver
     rts
 
 
 ; VBlank tick
 ; d0.b = number of frames to advance
 XGM_vint
-@z80_wait1_XGM_vint:
-    move.w  #$100,($A11100)
-    move.w  ($A11100),d1
-    btst    #8,d1
-    bne     @z80_wait1_XGM_vint
+    Z80_Get_Bus
 
     ; Watchdog: protection must never survive a frame boundary. All DMA happens
     ; earlier in the vblank handler than this call, so by now every Enable is
-    ; owed a Disable that has already run. If one was lost (a nested vblank can
-    ; steal the Z80 bus out from under XGM_DisableProtection, dropping its
-    ; write), the Z80 would otherwise sit in bus_protect_wait forever and music
-    ; would be permanently silent. This clear is bus-owned and free.
+    ; owed a Disable that has already run. If one was ever lost, the Z80 would
+    ; otherwise sit in bus_protect_wait forever and music would be permanently
+    ; silent. Z80_Get_Bus now masks interrupts, so a nested vblank can no longer
+    ; steal the bus mid-write, but this clear is bus-owned and free so it stays.
     move.b  #0,(Z80_DRV_PARAMS+$D)
 
     tst.b ($A00112)
     beq XGM_vint_ready
 
-    move.w  #$000,($A11100)
+    Z80_Release_Bus
     movem.l d0-d3,-(sp)
     movem.l (sp)+,d0-d3
     bra XGM_vint
 
 XGM_vint_ready:
     move.b d0,($A00113)
-    move.w  #$000,($A11100)
+    Z80_Release_Bus
     rts
 
 
 ; Returns non-zero in D0 if music is currently playing
 XGM_IsPlayingMusic
-    move.w  #$100,($A11100)
-    move.w  #$100,($A11200)
-
-@XGM_IsPlayingMusic_z80_wait1:
-    move.w  ($A11100),d0
-    btst    #8,d0
-    bne     @XGM_IsPlayingMusic_z80_wait1
-
-    move.b  ($A00102),d0
+    Z80_Get_Bus
+    move.b  (Z80_DRV_STATUS),d0
     andi.l  #$40,d0
-    move.w  #$000,($A11100)
+    Z80_Release_Bus
     rts
 
 
@@ -309,21 +266,15 @@ XGM_IsPlayingMusic
 ; state the previous command has already been consumed and this exits on the
 ; first poll. Called at the head of each music command routine so a new
 ; command never races a still-pending previous one (the stale pause-bit that
-; silently kills the next song). Preserves all registers.
+; silently kills the next song). Preserves all registers except D6.
 XGM_WaitMusicConsumed
     movem.l d0-d1,-(sp)
     move.w  #$400,d0             ; bounded safety cap (normally exits first poll)
 
 @XGM_WaitMusicConsumed_loop:
-    move.w  #$100,($A11100)      ; request Z80 bus
-
-@XGM_WaitMusicConsumed_grant:
-    move.w  ($A11100),d1
-    btst    #8,d1
-    bne     @XGM_WaitMusicConsumed_grant
-
+    Z80_Get_Bus
     move.b  (Z80_DRV_COMMAND),d1 ; read command byte
-    move.w  #$000,($A11100)      ; release bus so the Z80 can run/consume
+    Z80_Release_Bus       ; release bus so the Z80 can run/consume
     and.b   #$70,d1              ; play | resume | pause command bits
     beq     @XGM_WaitMusicConsumed_done
 
@@ -341,13 +292,7 @@ XGM_WaitMusicConsumed
 ; a2 = null sample pointer
 XGM_StartPlayMusic
     bsr     XGM_WaitMusicConsumed   ; drain any pending music command first
-    move.w  #$100,($A11100)
-    move.w  #$100,($A11200)
-
-@XGM_StartPlayMusic_z80_wait1:
-    move.w  ($A11100),d0
-    btst    #8,d0
-    bne     @XGM_StartPlayMusic_z80_wait1
+    Z80_Get_Bus
     moveq   #0,d0
 
 @XGM_Playmusic_Loop:
@@ -410,37 +355,23 @@ XGM_StartPlayMusic
     move.b  d0,3(a2)
 
     or.b    #$40,(Z80_DRV_COMMAND)
-    move.w  #$000,($A11100)
+    Z80_Release_Bus
     rts
 
 
 XGM_ResumePlayMusic
     bsr     XGM_WaitMusicConsumed   ; drain any pending music command first
-    move.w  #$100,($A11100)
-    move.w  #$100,($A11200)
-
-@XGM_ResumePlayMusic_z80_wait1:
-    move.w  ($A11100),d0
-    btst    #8,d0
-    bne     @XGM_ResumePlayMusic_z80_wait1
-
+    Z80_Get_Bus
     or.b    #$20,(Z80_DRV_COMMAND)
-    move.w  #$000,($A11100)
+    Z80_Release_Bus
     rts
 
 
 XGM_PausePlayMusic
     bsr     XGM_WaitMusicConsumed   ; drain any pending music command first
-    move.w  #$100,($A11100)
-    move.w  #$100,($A11200)
-
-@XGM_PausePlayMusic_z80_wait1:
-    move.w  ($A11100),d0
-    btst    #8,d0
-    bne     @XGM_PausePlayMusic_z80_wait1
-
+    Z80_Get_Bus
     or.b    #$10,(Z80_DRV_COMMAND)
-    move.w  #$000,($A11100)
+    Z80_Release_Bus
     rts
 
 
@@ -448,13 +379,7 @@ XGM_PausePlayMusic
 ; d0 = address of empty/silent XGM file
 XGM_StopPlayMusic
     bsr     XGM_WaitMusicConsumed   ; drain any pending music command first (d0 song ptr preserved)
-    move.w  #$100,($A11100)
-    move.w  #$100,($A11200)
-
-@XGM_StopPlayMusic_z80_wait1:
-    move.w  ($A11100),d1
-    btst    #8,d1
-    bne     @XGM_StopPlayMusic_z80_wait1
+    Z80_Get_Bus
 
     move.l  #Z80_DRV_PARAMS,a2
 
@@ -468,23 +393,16 @@ XGM_StopPlayMusic
 
     and.b   #$f,(Z80_DRV_COMMAND)
     or.b    #$40,(Z80_DRV_COMMAND)
-    move.w  #$000,($A11100)
+    Z80_Release_Bus
     rts
 
 
 XGM_IsPlayingPCM
-    move.w  #$100,($A11100)
-    move.w  #$100,($A11200)
-
-@XGM_IsPlayingPCM_z80_wait1:
-    move.w  ($A11100),d1
-    btst    #8,d1
-    bne     @XGM_IsPlayingPCM_z80_wait1
-
-    and.b   ($A00102),d2
+    Z80_Get_Bus
+    and.b   (Z80_DRV_STATUS),d2
     moveq   #0,d7
     move.b  d2,d0
-    move.w  #$000,($A11100)
+    Z80_Release_Bus
     rts
 
 
@@ -494,13 +412,7 @@ XGM_IsPlayingPCM
 ; d1 = sample length (pre-divided by 256)
 ; d2 = channel[1:0] | priority[5:2]
 XGM_PlayPCM
-    move.w  #$100,($A11100)
-    move.w  #$100,($A11200)
-
-@XGM_PlayPCM_z80_wait1:
-    move.w  ($A11100),d0
-    btst    #8,d0
-    bne     @XGM_PlayPCM_z80_wait1
+    Z80_Get_Bus
 
     move.l  (a2),d0
     lsl.l   #2,d0
@@ -544,27 +456,8 @@ XGM_PlayPCM
     or.l    #$40,d0
     move.l  d0,(a2)
 
-    move.w  #$000,($A11100)
-    rts
+    Z80_Release_Bus
 
-
-XGM_EnableProtection
-    move.w  #$100,($A11100)
-    move.w  ($A11100),d1
-    btst    #8,d1
-    bne     XGM_EnableProtection
-    move.b  #1,(Z80_DRV_PARAMS+$D)
-    move.w  #$000,($A11100)
-    rts
-
-
-XGM_DisableProtection
-    move.w  #$100,($A11100)
-    move.w  ($A11100),d1
-    btst    #8,d1
-    bne     XGM_DisableProtection
-    move.b  #0,(Z80_DRV_PARAMS+$D)
-    move.w  #$000,($A11100)
     rts
 
 
