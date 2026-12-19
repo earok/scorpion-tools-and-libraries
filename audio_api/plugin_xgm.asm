@@ -18,6 +18,7 @@ WorkAreaMemory equ xgm_SampleTable+(256*4)
 
 _ScorpionAPI_ConstWorkAreaMemory equ WorkAreaMemory
 _ScorpionAPI_ConstMaxVolume equ 255
+_ScorpionAPI_SFXChannels equ 4
 
 ; Install the XGM driver
 ; D0 = PAL flag (non-zero = PAL)

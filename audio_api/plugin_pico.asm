@@ -44,6 +44,7 @@ WorkAreaMemory equ 6
 
 _ScorpionAPI_ConstWorkAreaMemory equ WorkAreaMemory
 _ScorpionAPI_ConstMaxVolume equ 0
+_ScorpionAPI_SFXChannels equ 1
 
 ; Install the Pico audio driver
 ; D0 = PAL flag (unused)

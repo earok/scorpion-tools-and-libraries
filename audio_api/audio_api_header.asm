@@ -31,6 +31,9 @@ megadrive_workarea_pointer equ $FF000E
 ;Definition of the maximum supported volume eg 64 for Amiga
     dc.w _ScorpionAPI_ConstMaxVolume
 
+;How many SFX channels does this driver support?
+    dc.w _ScorpionAPI_SFXChannels
+
 ;Install the audio library
 ;D0 = Zero equals running on NTSC, otherwise PAL
 ;A0 = Additional Data 0 (VBL on Amiga)

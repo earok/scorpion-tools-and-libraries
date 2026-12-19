@@ -2,6 +2,7 @@
 
 _ScorpionAPI_ConstWorkAreaMemory equ 0
 _ScorpionAPI_ConstMaxVolume equ 64
+_ScorpionAPI_SFXChannels equ 4
 
 ;Keep a local copy of the master volume for pause and resume
 masterVolume

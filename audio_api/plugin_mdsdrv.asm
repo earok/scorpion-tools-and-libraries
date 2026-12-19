@@ -21,6 +21,7 @@ WorkAreaMemory equ 1064
 
 _ScorpionAPI_ConstMaxVolume equ 256
 _ScorpionAPI_ConstWorkAreaMemory equ WorkAreaMemory+2 ;Additional memory for internal plugin use
+_ScorpionAPI_SFXChannels equ 4
 
 ;Remember the song ID to play
 SongId equ WorkAreaMemory

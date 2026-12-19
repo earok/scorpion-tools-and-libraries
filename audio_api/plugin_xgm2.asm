@@ -45,6 +45,7 @@ xgm2_State      equ 5   ; byte: 0=stopped, 1=paused, 2=playing
 
 _ScorpionAPI_ConstWorkAreaMemory equ 6
 _ScorpionAPI_ConstMaxVolume equ 100
+_ScorpionAPI_SFXChannels equ 3
 
 ; Install the XGM2 driver
 ; D0 = PAL flag (non-zero = PAL)
