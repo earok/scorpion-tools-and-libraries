@@ -1,4 +1,4 @@
-version equ 2
+version equ 3
 
 ;The audio API is intended to provide a common framework for Scorpion audio plugins
 ;Data registers never need to be preserved, but address registers should be
